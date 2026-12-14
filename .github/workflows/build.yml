@@ -1,0 +1,72 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 XcodeGen
+        run: brew install xcodegen
+
+      - name: 选择 Xcode
+        run: |
+          XC="$(ls -d /Applications/Xcode_*.app | grep -v -i beta | tail -1)"
+          echo "使用: $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+
+      - name: 生成 Xcode 工程
+        run: xcodegen generate
+
+      - name: 编译 (未签名)
+        id: build
+        run: |
+          set -o pipefail
+          xcodebuild -project Moegirl.xcodeproj \
+            -scheme Moegirl \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: 失败时发布错误摘要
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          grep -E "error:|BUILD FAILED" build.log | head -50 > errors.txt || tail -50 build.log > errors.txt
+          gh release create "build-error-${{ github.run_number }}" errors.txt build.log \
+            --title "构建失败日志 v1.0.${{ github.run_number }}" \
+            --notes "自动构建失败，错误摘要见 errors.txt。" || true
+
+      - name: 打包 IPA
+        if: success()
+        run: |
+          APP="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -1)"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.0.${{ github.run_number }}" "$APP/Info.plist" \
+            || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0.${{ github.run_number }}" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ github.run_number }}" "$APP/Info.plist" \
+            || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string ${{ github.run_number }}" "$APP/Info.plist"
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -r Moegirl.ipa Payload
+          ls -la Moegirl.ipa
+
+      - name: 发布 Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "v1.0.${{ github.run_number }}" Moegirl.ipa \
+            --title "萌百阅读 v1.0.${{ github.run_number }}" \
+            --notes "纯净版萌娘百科客户端：搜索+阅读，无广告。未签名 IPA，用签名工具安装。"
