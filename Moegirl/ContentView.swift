@@ -101,7 +101,7 @@ struct ContentView: View {
             .glassEffect(.regular.tint(.pink.opacity(0.35)), in: .rect(cornerRadius: 22))
 
             Button {
-                Task { await loadDiscovery() }
+                Task { await loadDiscovery(force: true) }
             } label: {
                 Label("换一批", systemImage: "arrow.clockwise")
                     .font(.headline)
@@ -196,7 +196,9 @@ struct ContentView: View {
         results = results.map { SearchResult(title: $0.title, extract: extracts[$0.title] ?? "") }
     }
 
-    private func loadDiscovery() async {
+    private func loadDiscovery(force: Bool = false) async {
+        // 从条目页返回时 .task 会重跑，已有列表就不刷新，只有换一批才强制
+        guard force || discovery.isEmpty else { return }
         guard let titles = try? await MoegirlAPI.random(limit: 10) else { return }
         discovery = titles.map { SearchResult(title: $0) }
         let extracts = await MoegirlAPI.extracts(for: titles)
