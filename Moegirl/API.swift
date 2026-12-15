@@ -55,11 +55,16 @@ enum MoegirlAPI {
         return out
     }
 
-    /// random：随机条目
+    /// random：随机条目（必须 POST，GET 会被 CDN 缓存 30 天导致每次结果相同）
     static func random(limit: Int = 10) async throws -> [String] {
-        let url = apiURL(["action": "query", "list": "random", "rnnamespace": "0",
-                          "rnlimit": String(limit), "format": "json"])
-        let data = try await get(url)
+        var req = URLRequest(url: URL(string: base + "/api.php")!)
+        req.httpMethod = "POST"
+        req.setValue(ua, forHTTPHeaderField: "User-Agent")
+        req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        req.httpBody = "action=query&list=random&rnnamespace=0&rnlimit=\(limit)&format=json"
+            .data(using: .utf8)
+        req.timeoutInterval = 30
+        let (data, _) = try await URLSession.shared.data(for: req)
         guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let query = obj["query"] as? [String: Any],
               let items = query["random"] as? [[String: Any]] else { return [] }
