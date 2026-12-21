@@ -154,6 +154,9 @@ struct ArticleWebView: UIViewRepresentable {
     .heimu{background:#000;color:#000;border-radius:3px;padding:0 2px;cursor:pointer;
           transition:color .25s}
     .heimu.revealed{color:#fff}
+    .heimu.revealed a{color:#fff}
+    .wenzimohu{cursor:pointer;-webkit-tap-highlight-color:transparent}
+    .wenzimohu.revealed{filter:blur(0)!important}
     .mw-editsection,.noprint,.printfooter,#catlinks,.ambox,.navbox,
     .mw-jump-link,#footer,#mw-navigation,.ad,.adsbygoogle{display:none!important}
     .reference{font-size:12px}
@@ -161,7 +164,7 @@ struct ArticleWebView: UIViewRepresentable {
     """
 
     private static let heimuScript = """
-    document.querySelectorAll('.heimu').forEach(function(e){
+    document.querySelectorAll('.heimu, .wenzimohu').forEach(function(e){
       e.addEventListener('click', function(ev){
         ev.preventDefault(); ev.stopPropagation();
         e.classList.toggle('revealed');
