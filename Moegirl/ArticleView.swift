@@ -51,6 +51,7 @@ struct ArticleWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        config.userContentController.add(context.coordinator, name: "linkTap")
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = false
@@ -58,11 +59,40 @@ struct ArticleWebView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ webView: WKWebView, context: Context) {}
+    func updateUIView(_ webView: WKWebView, context: Context) {
+        context.coordinator.onInternalLink = onInternalLink
+    }
 
-    final class Coordinator: NSObject, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var onInternalLink: (String) -> Void
         init(onInternalLink: @escaping (String) -> Void) { self.onInternalLink = onInternalLink }
+
+        func userContentController(_ userContentController: WKUserContentController,
+                                   didReceive message: WKScriptMessage) {
+            guard message.name == "linkTap",
+                  let href = message.body as? String,
+                  let url = URL(string: href) else { return }
+            handle(url)
+        }
+
+        private func handle(_ url: URL) {
+            let host = url.host ?? ""
+            if host.hasSuffix("moegirl.org.cn") {
+                var title = url.path.removingPercentEncoding ?? ""
+                if title.hasPrefix("/") { title.removeFirst() }
+                for prefix in ["zh-hans/", "zh-cn/", "zh-hant/", "zh-hk/", "zh-tw/"] {
+                    if title.hasPrefix(prefix) { title.removeFirst(prefix.count) }
+                }
+                if title == "index.php" {
+                    let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                    title = q?.first(where: { $0.name == "title" })?.value ?? ""
+                }
+                if title.isEmpty || title.hasPrefix("Special:") || title.hasPrefix("File:") { return }
+                onInternalLink(title.replacingOccurrences(of: "_", with: " "))
+            } else if url.scheme == "http" || url.scheme == "https" {
+                UIApplication.shared.open(url)
+            }
+        }
 
         func webView(_ webView: WKWebView,
                      decidePolicyFor navigationAction: WKNavigationAction,
@@ -72,21 +102,8 @@ struct ArticleWebView: UIViewRepresentable {
                 decisionHandler(.allow)
                 return
             }
-            let host = url.host ?? ""
-            if host.hasSuffix("moegirl.org.cn") {
-                // 站内链接：取路径为条目标题，app 内跳转
-                var title = url.path.removingPercentEncoding ?? ""
-                if title.hasPrefix("/") { title.removeFirst() }
-                if title.hasPrefix("index.php") || title.isEmpty {
-                    decisionHandler(.cancel)
-                    return
-                }
-                decisionHandler(.cancel)
-                onInternalLink(title.replacingOccurrences(of: "_", with: " "))
-            } else {
-                decisionHandler(.cancel)
-                UIApplication.shared.open(url)
-            }
+            decisionHandler(.cancel)
+            handle(url)
         }
     }
 
@@ -164,12 +181,29 @@ struct ArticleWebView: UIViewRepresentable {
     """
 
     private static let heimuScript = """
-    document.querySelectorAll('.heimu, .wenzimohu').forEach(function(e){
-      e.addEventListener('click', function(ev){
+    document.addEventListener('click', function(ev){
+      var spoiler = ev.target.closest ? ev.target.closest('.heimu, .wenzimohu') : null;
+      var link = ev.target.closest ? ev.target.closest('a') : null;
+      if (spoiler && !spoiler.classList.contains('revealed')) {
         ev.preventDefault(); ev.stopPropagation();
-        e.classList.toggle('revealed');
-      });
-    });
+        spoiler.classList.add('revealed');
+        return;
+      }
+      if (link && (link.getAttribute('href') || '').charAt(0) === '#') return;
+      if (link && link.href) {
+        ev.preventDefault(); ev.stopPropagation();
+        if (window.webkit && window.webkit.messageHandlers.linkTap) {
+          window.webkit.messageHandlers.linkTap.postMessage(link.href);
+        } else {
+          window.location.href = link.href;
+        }
+        return;
+      }
+      if (spoiler) {
+        ev.preventDefault(); ev.stopPropagation();
+        spoiler.classList.remove('revealed');
+      }
+    }, true);
     document.querySelectorAll('img').forEach(function(img){
       var ds = img.getAttribute('data-src') || img.getAttribute('data-lazy-src');
       if (ds && (!img.getAttribute('src') || img.src.indexOf('data:') === 0)) img.src = ds;
